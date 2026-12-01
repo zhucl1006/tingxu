@@ -16,6 +16,7 @@ import { LlmTranscriptCorrector } from './llmTranscriptCorrector';
 import { TranscriptEventState } from './transcriptEventState';
 import { InterimTextStabilizer } from './interimTextStabilizer';
 import { SentenceAudioBuffer } from './sentenceAudioBuffer';
+import { SilenceAutoStopMonitor } from './silenceAutoStopMonitor';
 import { LocalSpeakerEmbeddingEngine } from './speakerEmbeddingEngine';
 import { OnlineSpeakerClusterer } from '../engine/speakerClusterer';
 import { SlidingWindowAccumulator, WindowPayload } from '../engine/slidingWindow';
@@ -77,6 +78,9 @@ export class MeetingPipelineService {
   private slidingWindow: SlidingWindowAccumulator = new SlidingWindowAccumulator();
 
   private windowIntervalTimer: any = null;
+  private silenceMonitor: SilenceAutoStopMonitor | null = null;
+  private silenceCheckTimer: ReturnType<typeof setInterval> | null = null;
+  private lastSnoozeCounter: number = 0;
   private startPromise: Promise<void> = Promise.resolve();
   private stopPromise: Promise<void> | null = null;
   private drainPromise: Promise<'complete' | 'timeout' | 'error'> | null = null;
@@ -99,6 +103,18 @@ export class MeetingPipelineService {
 
   private handleStoreState(state: ReturnType<typeof useMeetingStore.getState>): void {
     const shouldRun = state.status === 'RECORDING' || state.isDrainingAsr;
+
+    if (this.silenceMonitor) {
+      this.silenceMonitor.setPaused(state.status !== 'RECORDING');
+      this.silenceMonitor.updateConfig({
+        enabled: state.meetingDetectionSettings.autoStopOnSilence,
+        silenceMinutes: state.meetingDetectionSettings.autoStopSilenceMinutes,
+      });
+      if (state.autoStopSnoozeCounter !== this.lastSnoozeCounter) {
+        this.lastSnoozeCounter = state.autoStopSnoozeCounter;
+        this.silenceMonitor.snooze();
+      }
+    }
 
     if (shouldRun) {
       if (!this.isRunning || (state.meetingId && this.activeMeetingId !== state.meetingId)) {
@@ -143,6 +159,38 @@ export class MeetingPipelineService {
 
     store.setAsrStatus('connecting');
     store.setMicStatus('recording');
+    store.setAutoStopCountdown(null);
+
+    if (this.silenceCheckTimer) {
+      clearInterval(this.silenceCheckTimer);
+      this.silenceCheckTimer = null;
+    }
+    this.lastSnoozeCounter = store.autoStopSnoozeCounter;
+    this.silenceMonitor = new SilenceAutoStopMonitor({
+      enabled: store.meetingDetectionSettings.autoStopOnSilence,
+      silenceMinutes: store.meetingDetectionSettings.autoStopSilenceMinutes,
+      countdownSeconds: 60,
+      onCountdownUpdate: (countdown) => {
+        if (!isCurrent()) return;
+        useMeetingStore.getState().setAutoStopCountdown(countdown);
+      },
+      onCountdownCancel: () => {
+        if (!isCurrent()) return;
+        useMeetingStore.getState().setAutoStopCountdown(null);
+      },
+      onAutoStop: () => {
+        if (!isCurrent()) return;
+        const currentStore = useMeetingStore.getState();
+        currentStore.setAutoStopCountdown(null);
+        if (currentStore.status === 'RECORDING') {
+          void currentStore.endMeeting();
+        }
+      },
+    });
+    this.silenceCheckTimer = setInterval(() => {
+      if (!isCurrent()) return;
+      this.silenceMonitor?.tick();
+    }, 1000);
 
     // 1. 初始化流式 ASR 客户端
     let identityQueue = Promise.resolve();
@@ -156,6 +204,9 @@ export class MeetingPipelineService {
         if (!event) return;
 
         store.setAsrStatus('connected');
+        if (event.text && event.text.trim().length > 0) {
+          this.silenceMonitor?.reportSpeechActivity();
+        }
 
         if (event.type === 'INTERIM') {
           const first = activeDraftId !== event.id;
@@ -411,6 +462,7 @@ export class MeetingPipelineService {
       highpassFilter: true,
       onRmsLevel: (rms) => {
         useMeetingStore.getState().setRmsLevel(rms);
+        this.silenceMonitor?.reportRms(rms);
       },
       onTrackAudioChunk: useDualTrackHttpAsr
         ? (trackChunk, source) => {
@@ -844,6 +896,12 @@ export class MeetingPipelineService {
       this.windowIntervalTimer = null;
     }
 
+    if (this.silenceCheckTimer) {
+      clearInterval(this.silenceCheckTimer);
+      this.silenceCheckTimer = null;
+    }
+    this.silenceMonitor = null;
+
     if (this.audioCapture) {
       const cap = this.audioCapture;
       this.audioCapture = null;
@@ -869,6 +927,7 @@ export class MeetingPipelineService {
     store.setMicStatus('idle');
     store.setAsrStatus('disconnected');
     store.setIsExtractingInsights(false);
+    store.setAutoStopCountdown(null);
   }
 
   public async destroy(): Promise<void> {

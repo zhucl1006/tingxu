@@ -142,4 +142,25 @@ describe('AppLayout 整体桌面端容器与导航测试', () => {
     expect(useMeetingStore.getState().detectedMeetingApp).toBeNull();
     expect(screen.queryByTestId('app-layout-banner-detected-meeting')).not.toBeInTheDocument();
   });
+
+  it('录音中触发连续静音倒计时时展示防误杀横幅，支持继续录音与立即结束', async () => {
+    useMeetingStore.getState().startMeeting('静音自动停止测试');
+    useMeetingStore.setState({
+      autoStopCountdown: {
+        remainingSeconds: 42,
+        totalCountdownSeconds: 60,
+        silenceMinutes: 5,
+        reason: 'silence',
+      },
+    });
+
+    render(<AppLayout />);
+
+    expect(screen.getByTestId('app-layout-banner-auto-stop-countdown')).toBeInTheDocument();
+    expect(screen.getByTestId('app-layout-banner-text-auto-stop-seconds')).toHaveTextContent('42s');
+
+    fireEvent.click(screen.getByTestId('app-layout-banner-btn-snooze-auto-stop'));
+    expect(useMeetingStore.getState().autoStopCountdown).toBeNull();
+    expect(screen.queryByTestId('app-layout-banner-auto-stop-countdown')).not.toBeInTheDocument();
+  });
 });

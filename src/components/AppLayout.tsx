@@ -15,8 +15,11 @@ export const AppLayout: React.FC = () => {
   const {
     currentRoute,
     detectedMeetingApp,
+    autoStopCountdown,
     status,
     startMeeting,
+    endMeeting,
+    snoozeAutoStopCountdown,
     quickStartDetectedMeeting,
     dismissDetectedMeetingApp,
   } = useMeetingStore();
@@ -140,6 +143,51 @@ export const AppLayout: React.FC = () => {
                 className="px-2.5 py-1 text-text-secondary hover:text-text-primary hover:bg-subtle rounded transition-colors"
               >
                 暂不记录
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 连续静音自动停止录音防误杀倒计时横幅 */}
+        {status === 'RECORDING' && autoStopCountdown && (
+          <div
+            data-testid="app-layout-banner-auto-stop-countdown"
+            className="bg-status-warning-bg border-b border-status-warning-border px-4 py-2.5 flex items-center justify-between text-xs text-text-primary z-50 flex-shrink-0 animate-fadeIn"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                data-testid="app-layout-banner-badge-auto-stop-dot"
+                className="w-2 h-2 rounded-full bg-status-warning animate-pulse shrink-0"
+              />
+              <span data-testid="app-layout-banner-text-auto-stop-message" className="truncate">
+                已连续静音{' '}
+                <strong className="font-mono tabular-nums">{autoStopCountdown.silenceMinutes}</strong>{' '}
+                分钟，将在{' '}
+                <strong
+                  data-testid="app-layout-banner-text-auto-stop-seconds"
+                  className="font-mono tabular-nums text-status-warning"
+                >
+                  {autoStopCountdown.remainingSeconds}s
+                </strong>{' '}
+                后自动结束录音并归档（重新发言将自动取消）
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="app-layout-banner-btn-snooze-auto-stop"
+                onClick={() => snoozeAutoStopCountdown()}
+                className="px-3 py-1 bg-brand-blue text-white hover:bg-brand-blue-hover rounded font-medium transition-colors shadow-sm"
+              >
+                继续录音
+              </button>
+              <button
+                type="button"
+                data-testid="app-layout-banner-btn-stop-now"
+                onClick={() => void endMeeting()}
+                className="px-2.5 py-1 text-text-secondary hover:text-text-primary hover:bg-subtle rounded transition-colors"
+              >
+                立即结束
               </button>
             </div>
           </div>
