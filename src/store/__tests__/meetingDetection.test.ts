@@ -8,7 +8,7 @@ describe('useMeetingStore - 会议感知与桌面悬浮挂件策略 (Plan 017 TD
     useMeetingStore.getState().resetMeeting();
     useMeetingStore.setState({
       detectedMeetingApp: null,
-      meetingDetectionSettings: { enabled: true, floatingWidget: true },
+      meetingDetectionSettings: { enabled: true, floatingWidget: true, autoStopOnSilence: true, autoStopSilenceMinutes: 5 },
       dismissedMeetingAppUntil: {},
     });
   });
@@ -39,7 +39,7 @@ describe('useMeetingStore - 会议感知与桌面悬浮挂件策略 (Plan 017 TD
 
   it('若禁用检测设置 (enabled: false)，调用 setDetectedMeetingApp 应保持为 null', () => {
     useMeetingStore.setState({
-      meetingDetectionSettings: { enabled: false, floatingWidget: true },
+      meetingDetectionSettings: { enabled: false, floatingWidget: true, autoStopOnSilence: true, autoStopSilenceMinutes: 5 },
     });
     useMeetingStore.getState().setDetectedMeetingApp(mockTeams);
     expect(useMeetingStore.getState().detectedMeetingApp).toBeNull();
@@ -87,14 +87,47 @@ describe('useMeetingStore - 会议感知与桌面悬浮挂件策略 (Plan 017 TD
     await useMeetingStore.getState().updateMeetingDetectionSettings({
       enabled: false,
       floatingWidget: false,
+      autoStopOnSilence: false,
+      autoStopSilenceMinutes: 10,
     });
 
     const state = useMeetingStore.getState();
     expect(state.meetingDetectionSettings.enabled).toBe(false);
     expect(state.meetingDetectionSettings.floatingWidget).toBe(false);
+    expect(state.meetingDetectionSettings.autoStopOnSilence).toBe(false);
+    expect(state.meetingDetectionSettings.autoStopSilenceMinutes).toBe(10);
 
     const stored = JSON.parse(localStorage.getItem('tingxu_meeting_detection_settings') || '{}');
     expect(stored.enabled).toBe(false);
     expect(stored.floatingWidget).toBe(false);
+    expect(stored.autoStopOnSilence).toBe(false);
+    expect(stored.autoStopSilenceMinutes).toBe(10);
+  });
+
+  it('snoozeAutoStopCountdown 应清空倒计时并递增重置计数，关闭开关时也应清空倒计时', async () => {
+    useMeetingStore.setState({
+      autoStopCountdown: {
+        remainingSeconds: 45,
+        totalCountdownSeconds: 60,
+        silenceMinutes: 5,
+        reason: 'silence',
+      },
+      autoStopSnoozeCounter: 0,
+    });
+
+    useMeetingStore.getState().snoozeAutoStopCountdown();
+    expect(useMeetingStore.getState().autoStopCountdown).toBeNull();
+    expect(useMeetingStore.getState().autoStopSnoozeCounter).toBe(1);
+
+    useMeetingStore.setState({
+      autoStopCountdown: {
+        remainingSeconds: 30,
+        totalCountdownSeconds: 60,
+        silenceMinutes: 5,
+        reason: 'silence',
+      },
+    });
+    await useMeetingStore.getState().updateMeetingDetectionSettings({ autoStopOnSilence: false });
+    expect(useMeetingStore.getState().autoStopCountdown).toBeNull();
   });
 });

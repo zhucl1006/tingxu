@@ -250,14 +250,25 @@ export interface DetectedMeetingApp {
   processName: string;
 }
 
+export interface AutoStopCountdownState {
+  remainingSeconds: number;
+  totalCountdownSeconds: number;
+  silenceMinutes: number;
+  reason: 'silence';
+}
+
 export interface MeetingDetectionSettings {
-  enabled: boolean;          // 是否启用第三方会议软件启动检测，默认 true
-  floatingWidget: boolean;   // 桌面是否默认常驻快速悬浮图示，默认 true
+  enabled: boolean;               // 是否启用第三方会议软件启动检测，默认 true
+  floatingWidget: boolean;        // 桌面是否默认常驻快速悬浮图示，默认 true
+  autoStopOnSilence: boolean;     // 是否启用连续静音自动停止录音，默认 true
+  autoStopSilenceMinutes: number; // 连续静音触发倒计时的分钟数（3 / 5 / 10 / 15），默认 5
 }
 
 export const DEFAULT_DETECTION_SETTINGS: MeetingDetectionSettings = {
   enabled: true,
   floatingWidget: true,
+  autoStopOnSilence: true,
+  autoStopSilenceMinutes: 5,
 };
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -479,10 +490,14 @@ export interface MeetingState {
   detectedMeetingApp: DetectedMeetingApp | null;
   meetingDetectionSettings: MeetingDetectionSettings;
   dismissedMeetingAppUntil: Record<string, number>;
+  autoStopCountdown: AutoStopCountdownState | null;
+  autoStopSnoozeCounter: number;
   setDetectedMeetingApp: (app: DetectedMeetingApp | null) => void;
   dismissDetectedMeetingApp: (appId: string) => void;
   quickStartDetectedMeeting: (app: DetectedMeetingApp) => Promise<void>;
   updateMeetingDetectionSettings: (settings: Partial<MeetingDetectionSettings>) => Promise<void>;
+  setAutoStopCountdown: (countdown: AutoStopCountdownState | null) => void;
+  snoozeAutoStopCountdown: () => void;
 
   // 声纹识别与说话人分离参数配置
   voiceprintSettings: VoiceprintConfigSettings;

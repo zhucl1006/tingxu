@@ -1975,6 +1975,58 @@ export const SettingsView: React.FC = () => {
               className="mt-1 h-4 w-4 rounded border-border-subtle text-brand-blue focus:ring-brand-blue accent-brand-blue cursor-pointer"
             />
           </div>
+
+          {/* 开关 3：会中连续静音自动停止录音 */}
+          <div className="flex flex-col gap-3 p-3 rounded-lg bg-subtle border border-border-subtle">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="detection-auto-stop-silence-checkbox"
+                  className="text-xs font-semibold text-text-primary cursor-pointer"
+                >
+                  会议结束静音自动停止录音
+                </label>
+                <p className="text-[11px] text-text-tertiary">
+                  当录音中持续无有效人声超过设定时长，先弹出 60 秒防误杀倒计时提醒；无人干预且无新发言时自动结束录音并归档纪要，避免忘记关闭持续录音。
+                </p>
+              </div>
+              <input
+                id="detection-auto-stop-silence-checkbox"
+                type="checkbox"
+                data-testid="settings-page-detection-checkbox-auto-stop-silence"
+                checked={meetingDetectionSettings.autoStopOnSilence}
+                onChange={(e) => void updateMeetingDetectionSettings({ autoStopOnSilence: e.target.checked })}
+                className="mt-1 h-4 w-4 rounded border-border-subtle text-brand-blue focus:ring-brand-blue accent-brand-blue cursor-pointer"
+              />
+            </div>
+
+            {meetingDetectionSettings.autoStopOnSilence && (
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-border-subtle">
+                <label
+                  htmlFor="detection-auto-stop-minutes-select"
+                  className="text-[11px] font-medium text-text-secondary"
+                >
+                  触发倒计时的连续静音时长
+                </label>
+                <select
+                  id="detection-auto-stop-minutes-select"
+                  data-testid="settings-page-detection-select-auto-stop-minutes"
+                  value={meetingDetectionSettings.autoStopSilenceMinutes}
+                  onChange={(e) =>
+                    void updateMeetingDetectionSettings({
+                      autoStopSilenceMinutes: Number(e.target.value),
+                    })
+                  }
+                  className="px-2.5 py-1 text-xs rounded-md bg-canvas border border-border-subtle text-text-primary font-mono tabular-nums focus:outline-none focus:border-brand-blue"
+                >
+                  <option value={3}>3 分钟</option>
+                  <option value={5}>5 分钟（推荐）</option>
+                  <option value={10}>10 分钟</option>
+                  <option value={15}>15 分钟</option>
+                </select>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
