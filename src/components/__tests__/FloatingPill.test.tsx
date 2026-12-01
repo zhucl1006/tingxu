@@ -19,7 +19,7 @@ describe('FloatingPill - 微型置顶悬浮药丸组件 (TDD & Plan 017)', () =>
     useMeetingStore.getState().resetMeeting();
     useMeetingStore.setState({
       detectedMeetingApp: null,
-      meetingDetectionSettings: { enabled: true, floatingWidget: true },
+      meetingDetectionSettings: { enabled: true, floatingWidget: true, autoStopOnSilence: true, autoStopSilenceMinutes: 5 },
       dismissedMeetingAppUntil: {},
     });
   });
@@ -143,5 +143,24 @@ describe('FloatingPill - 微型置顶悬浮药丸组件 (TDD & Plan 017)', () =>
     } finally {
       delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     }
+  });
+
+  it('录音中进入连续静音倒计时态时，胶囊展示倒计时并支持点击继续录音取消倒计时', () => {
+    useMeetingStore.getState().startMeeting('胶囊倒计时测试');
+    useMeetingStore.setState({
+      autoStopCountdown: {
+        remainingSeconds: 25,
+        totalCountdownSeconds: 60,
+        silenceMinutes: 5,
+        reason: 'silence',
+      },
+    });
+
+    render(<FloatingPill />);
+
+    expect(screen.getByTestId('floating-pill-section-text-auto-stop-countdown')).toHaveTextContent('25s');
+    fireEvent.click(screen.getByTestId('floating-pill-section-btn-snooze-auto-stop'));
+
+    expect(useMeetingStore.getState().autoStopCountdown).toBeNull();
   });
 });

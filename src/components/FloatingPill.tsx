@@ -11,9 +11,12 @@ export const FloatingPill: React.FC = () => {
     setActiveWindow,
     insights,
     detectedMeetingApp,
+    autoStopCountdown,
     quickStartDetectedMeeting,
     dismissDetectedMeetingApp,
+    snoozeAutoStopCountdown,
     startMeeting,
+    endMeeting,
   } = useMeetingStore();
 
   const handleExpand = () => {
@@ -178,7 +181,65 @@ export const FloatingPill: React.FC = () => {
     );
   }
 
-  // 3. 会议录音或暂停中：会中实时监控态
+  // 3. 录音中且进入连续静音自动停止倒计时态
+  if (status === 'RECORDING' && autoStopCountdown) {
+    return (
+      <div
+        data-testid="floating-pill-section-container"
+        data-tauri-drag-region
+        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+        onMouseDown={handleMouseDown}
+        className="h-[42px] px-3 bg-canvas-backdrop backdrop-blur-md border border-status-warning-border rounded-full shadow-lg flex items-center justify-between gap-2 text-xs select-none w-full max-w-sm cursor-move"
+      >
+        <div className="flex items-center gap-1.5 truncate flex-1 min-w-0 pointer-events-none">
+          <span
+            data-testid="floating-pill-section-badge-drag-handle"
+            className="text-text-tertiary font-mono text-xs select-none pr-0.5"
+            title="按住拖拽悬浮窗"
+          >
+            ⠿
+          </span>
+          <span
+            data-testid="floating-pill-section-badge-auto-stop-dot"
+            className="w-2 h-2 rounded-full bg-status-warning animate-pulse flex-shrink-0"
+            title="连续静音倒计时"
+          />
+          <span
+            data-testid="floating-pill-section-text-auto-stop-countdown"
+            className="truncate text-[11px] font-medium text-text-primary font-mono tabular-nums"
+            title={`已连续静音 ${autoStopCountdown.silenceMinutes} 分钟，即将自动结束`}
+          >
+            静音将停 {autoStopCountdown.remainingSeconds}s
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <button
+            type="button"
+            data-no-drag
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            data-testid="floating-pill-section-btn-snooze-auto-stop"
+            onClick={() => snoozeAutoStopCountdown()}
+            className="px-2.5 py-1 bg-brand-blue text-white hover:bg-brand-blue-hover rounded-full transition-colors text-[11px] font-medium shadow-sm whitespace-nowrap"
+          >
+            继续
+          </button>
+          <button
+            type="button"
+            data-no-drag
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            data-testid="floating-pill-section-btn-stop-now"
+            onClick={() => void endMeeting()}
+            className="px-2 py-1 text-text-secondary hover:text-text-primary hover:bg-subtle rounded transition-colors text-[11px] font-medium whitespace-nowrap"
+          >
+            结束
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. 会议录音或暂停中：会中实时监控态
   return (
     <div
       data-testid="floating-pill-section-container"
