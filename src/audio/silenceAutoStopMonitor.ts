@@ -4,6 +4,14 @@ export const DEFAULT_SILENCE_THRESHOLD_MS = 300_000;
 export const DEFAULT_COUNTDOWN_DURATION_MS = 60_000;
 export const DEFAULT_VOICE_RMS_THRESHOLD = 0.02;
 export const DEFAULT_MIN_VOICE_HOLD_MS = 250;
+export const DEFAULT_MAX_VOICE_FRAME_GAP_MS = 1_000;
+
+export type AudioRmsChannel = 'mic' | 'system';
+
+interface ChannelVoiceHoldState {
+  holdStartMs: number;
+  lastSeenMs: number;
+}
 
 export interface SilenceAutoStopMonitorOptions {
   enabled?: boolean;
@@ -11,6 +19,7 @@ export interface SilenceAutoStopMonitorOptions {
   countdownDurationMs?: number;
   voiceRmsThreshold?: number;
   minVoiceHoldMs?: number;
+  maxVoiceFrameGapMs?: number;
 }
 
 export interface SilenceAutoStopCallbacks {
@@ -36,13 +45,14 @@ export class SilenceAutoStopMonitor {
   private readonly countdownDurationMs: number;
   private readonly voiceRmsThreshold: number;
   private readonly minVoiceHoldMs: number;
+  private readonly maxVoiceFrameGapMs: number;
   private readonly callbacks: SilenceAutoStopCallbacks;
 
   private isRunning = false;
   private phase: AutoStopPhase = 'idle';
   private silenceStartMs: number | null = null;
   private countdownStartMs: number | null = null;
-  private voiceHoldStartMs: number | null = null;
+  private readonly voiceHoldStartByChannel = new Map<AudioRmsChannel, ChannelVoiceHoldState>();
   private lastNowMs = 0;
   private triggerReason: 'silence_timeout' | null = null;
 
@@ -59,13 +69,17 @@ export class SilenceAutoStopMonitor {
     this.countdownDurationMs = Math.max(1_000, options.countdownDurationMs ?? DEFAULT_COUNTDOWN_DURATION_MS);
     this.voiceRmsThreshold = options.voiceRmsThreshold ?? DEFAULT_VOICE_RMS_THRESHOLD;
     this.minVoiceHoldMs = Math.max(0, options.minVoiceHoldMs ?? DEFAULT_MIN_VOICE_HOLD_MS);
+    this.maxVoiceFrameGapMs = Math.max(
+      this.minVoiceHoldMs,
+      options.maxVoiceFrameGapMs ?? DEFAULT_MAX_VOICE_FRAME_GAP_MS
+    );
     this.callbacks = callbacks;
   }
 
   public start(nowMs: number): void {
     this.isRunning = true;
     this.lastNowMs = nowMs;
-    this.voiceHoldStartMs = null;
+    this.clearVoiceHolds();
     this.countdownStartMs = null;
     this.triggerReason = null;
 
@@ -85,26 +99,36 @@ export class SilenceAutoStopMonitor {
     this.phase = 'idle';
     this.silenceStartMs = null;
     this.countdownStartMs = null;
-    this.voiceHoldStartMs = null;
+    this.clearVoiceHolds();
     this.triggerReason = null;
     this.emitIfChanged();
   }
 
-  public reportAudioRms(rms: number, nowMs: number): void {
+  public reportAudioRms(rms: number, nowMs: number, channel: AudioRmsChannel = 'mic'): void {
     if (!this.isRunning || !this.enabled || this.phase === 'idle' || this.phase === 'stopping') {
       return;
     }
     this.advanceClockAnchor(nowMs);
 
     if (rms >= this.voiceRmsThreshold) {
-      if (this.voiceHoldStartMs === null) {
-        this.voiceHoldStartMs = nowMs;
+      const existing = this.voiceHoldStartByChannel.get(channel);
+      if (!existing || nowMs - existing.lastSeenMs > this.maxVoiceFrameGapMs) {
+        this.voiceHoldStartByChannel.set(channel, {
+          holdStartMs: nowMs,
+          lastSeenMs: nowMs,
+        });
+        if (this.minVoiceHoldMs === 0) {
+          this.resetSilenceToMonitoring(nowMs);
+        }
+        return;
       }
-      if (nowMs - this.voiceHoldStartMs >= this.minVoiceHoldMs) {
+
+      existing.lastSeenMs = nowMs;
+      if (nowMs - existing.holdStartMs >= this.minVoiceHoldMs) {
         this.resetSilenceToMonitoring(nowMs);
       }
     } else {
-      this.voiceHoldStartMs = null;
+      this.voiceHoldStartByChannel.delete(channel);
     }
   }
 
@@ -137,13 +161,13 @@ export class SilenceAutoStopMonitor {
       this.phase = 'idle';
       this.silenceStartMs = null;
       this.countdownStartMs = null;
-      this.voiceHoldStartMs = null;
+      this.clearVoiceHolds();
       this.triggerReason = null;
       this.emitIfChanged();
       return;
     }
 
-    this.voiceHoldStartMs = null;
+    this.clearVoiceHolds();
     this.resetSilenceToMonitoring(nowMs);
   }
 
@@ -163,7 +187,7 @@ export class SilenceAutoStopMonitor {
         this.phase = 'idle';
         this.silenceStartMs = null;
         this.countdownStartMs = null;
-        this.voiceHoldStartMs = null;
+        this.clearVoiceHolds();
         this.triggerReason = null;
         this.emitIfChanged();
         return;
@@ -173,7 +197,7 @@ export class SilenceAutoStopMonitor {
         this.phase = 'monitoring';
         this.silenceStartMs = nowMs;
         this.countdownStartMs = null;
-        this.voiceHoldStartMs = null;
+        this.clearVoiceHolds();
         this.triggerReason = null;
         this.emitIfChanged();
         return;
@@ -204,6 +228,10 @@ export class SilenceAutoStopMonitor {
       countdownRemainingSeconds: this.computeCountdownRemainingSeconds(this.lastNowMs),
       triggerReason: this.triggerReason,
     };
+  }
+
+  private clearVoiceHolds(): void {
+    this.voiceHoldStartByChannel.clear();
   }
 
   private advanceClockAnchor(nowMs: number): void {

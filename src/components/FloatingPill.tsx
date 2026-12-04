@@ -292,7 +292,18 @@ export const FloatingPill: React.FC = () => {
     );
   }
 
-  // 5. 会议录音或暂停中：会中实时监控态
+  // 5. 会议录音、暂停或已结束态
+  const recordDotClass =
+    status === 'RECORDING'
+      ? 'bg-status-danger animate-pulse'
+      : status === 'ENDED'
+        ? 'bg-status-success'
+        : 'bg-text-tertiary';
+  const recordDotTitle =
+    status === 'RECORDING' ? '正在录音' : status === 'ENDED' ? '已结束' : '已暂停';
+  const fallbackSnippetTitle = status === 'ENDED' ? '会议已结束' : '听序正在记录中...';
+  const fallbackSnippetText = status === 'ENDED' ? '会议已结束' : '听序正在捕捉发言...';
+
   return (
     <div
       data-testid="floating-pill-section-container"
@@ -312,12 +323,8 @@ export const FloatingPill: React.FC = () => {
         </span>
         <span
           data-testid="floating-pill-section-badge-record-dot"
-          className={`w-2.5 h-2.5 rounded-full ${
-            status === 'RECORDING'
-              ? 'bg-status-danger animate-pulse'
-              : 'bg-text-tertiary'
-          }`}
-          title={status === 'RECORDING' ? '正在录音' : '已暂停'}
+          className={`w-2.5 h-2.5 rounded-full ${recordDotClass}`}
+          title={recordDotTitle}
         />
         <span
           data-testid="floating-pill-section-text-timer"
@@ -331,9 +338,9 @@ export const FloatingPill: React.FC = () => {
       <div
         data-testid="floating-pill-section-text-snippet"
         className="flex-1 truncate text-text-secondary text-[11px] px-1 pointer-events-none"
-        title={latestInsight ? latestInsight.title : '听序正在记录中...'}
+        title={latestInsight ? latestInsight.title : fallbackSnippetTitle}
       >
-        {latestInsight ? `💡 ${latestInsight.title}` : '听序正在捕捉发言...'}
+        {latestInsight ? `💡 ${latestInsight.title}` : fallbackSnippetText}
       </div>
 
       {/* 展开为主窗口 */}

@@ -231,4 +231,129 @@ describe('SilenceAutoStopMonitor (AC-01, AC-03, AC-06 TDD)', () => {
     // 整个 monitoring 期间未发生 phase 或 countdownRemainingSeconds 变化
     expect(onStateChange).toHaveBeenCalledTimes(1);
   });
+
+  it('P1-1 双轨交错（AC-01 & AC-03）：mic 静音与 system 持续人声（及反向）按 25ms 交错时独立保持窗口，满 250ms 正常重置静默并自愈退出倒计时', () => {
+    const onStateChange = vi.fn();
+    const onCountdownExpired = vi.fn();
+    const monitor = new SilenceAutoStopMonitor(
+      { silenceThresholdMs: 300_000, voiceRmsThreshold: 0.02, minVoiceHoldMs: 250 },
+      { onStateChange, onCountdownExpired }
+    );
+
+    monitor.start(0);
+    monitor.tick(299_000);
+    expect(monitor.getSnapshot().silenceElapsedMs).toBe(299_000);
+
+    // 场景 A：mic 静音 (0.0002) 与 system 远端持续发言 (0.25) 每 25ms 交错推入，跨过 300_000ms 阈值
+    for (let step = 0; step <= 12; step++) {
+      const tSys = 299_500 + step * 25;
+      const tMic = tSys + 12;
+      monitor.reportAudioRms(0.25, tSys, 'system');
+      monitor.reportAudioRms(0.0002, tMic, 'mic');
+    }
+
+    // 远端已连续发言 300ms (>= 250ms)，不应被本地静音帧打断，静默计时已被重置，300_000ms tick 绝不进入 countdown
+    monitor.tick(300_000);
+    expect(monitor.getSnapshot().phase).toBe('monitoring');
+    expect(monitor.getSnapshot().silenceElapsedMs).toBeLessThan(1_000);
+    expect(onCountdownExpired).not.toHaveBeenCalled();
+
+    // 推进 300_000ms 令其进入 countdown，验证无 ASR 出字下远端人声 + 本地静音交错自愈 (AC-03)
+    monitor.tick(600_000);
+    expect(monitor.getSnapshot().phase).toBe('countdown');
+    expect(monitor.getSnapshot().countdownRemainingSeconds).toBe(60);
+
+    for (let step = 0; step <= 10; step++) {
+      const tMic = 610_000 + step * 25;
+      const tSys = tMic + 10;
+      monitor.reportAudioRms(0.0002, tMic, 'mic');
+      monitor.reportAudioRms(0.25, tSys, 'system');
+    }
+    expect(monitor.getSnapshot().phase).toBe('monitoring');
+    expect(monitor.getSnapshot().countdownRemainingSeconds).toBeNull();
+
+    // 场景 B（反向）：system 静音 + mic 持续人声按 25ms 交错同样满 250ms 自愈退出 countdown
+    monitor.tick(920_000);
+    expect(monitor.getSnapshot().phase).toBe('countdown');
+
+    for (let step = 0; step <= 10; step++) {
+      const tMic = 925_000 + step * 25;
+      const tSys = tMic + 10;
+      monitor.reportAudioRms(0.22, tMic, 'mic');
+      monitor.reportAudioRms(0.0001, tSys, 'system');
+    }
+    expect(monitor.getSnapshot().phase).toBe('monitoring');
+    expect(monitor.getSnapshot().countdownRemainingSeconds).toBeNull();
+  });
+
+  it('P1-1 毛刺过滤：单声道 < 250ms 毛刺与两声道轮流交替 < 250ms 毛刺均不得叠加触发重置或自愈', () => {
+    const monitor = new SilenceAutoStopMonitor(
+      { silenceThresholdMs: 300_000, voiceRmsThreshold: 0.02, minVoiceHoldMs: 250 },
+      { onStateChange: vi.fn(), onCountdownExpired: vi.fn() }
+    );
+
+    monitor.start(0);
+    monitor.tick(300_000);
+    expect(monitor.getSnapshot().phase).toBe('countdown');
+
+    // 1. system 单声道 150ms 毛刺后回落静音，再隔 300ms 出现单帧毛刺 -> 不得跨静音累加
+    monitor.reportAudioRms(0.15, 305_000, 'system');
+    monitor.reportAudioRms(0.15, 305_150, 'system');
+    monitor.reportAudioRms(0.001, 305_175, 'system');
+    monitor.reportAudioRms(0.15, 305_500, 'system');
+    monitor.reportAudioRms(0.001, 305_525, 'system');
+    expect(monitor.getSnapshot().phase).toBe('countdown');
+
+    // 1b. 即使 ScreenCaptureKit 在静默期不发静音帧，相隔 > 1s 后的单帧毛刺也不得与旧帧拼接
+    monitor.reportAudioRms(0.15, 306_000, 'system');
+    monitor.reportAudioRms(0.15, 308_000, 'system');
+    expect(monitor.getSnapshot().phase).toBe('countdown');
+
+    // 2. 两声道轮流在 < 250ms 内交替出现毛刺（mic 175ms -> 回落，紧接着 system 175ms -> 回落，总时长 350ms >= 250ms）
+    // 各自连续时长均 < 250ms，绝不应跨声道叠加成有效人声！
+    for (let t = 310_000; t <= 310_175; t += 25) {
+      monitor.reportAudioRms(0.18, t, 'mic');
+      monitor.reportAudioRms(0.001, t + 10, 'system');
+    }
+    monitor.reportAudioRms(0.001, 310_200, 'mic');
+    for (let t = 310_180; t <= 310_355; t += 25) {
+      monitor.reportAudioRms(0.18, t, 'system');
+      monitor.reportAudioRms(0.001, t + 10, 'mic');
+    }
+    monitor.reportAudioRms(0.001, 310_380, 'system');
+
+    expect(monitor.getSnapshot().phase).toBe('countdown');
+  });
+
+  it('P1-1 生命周期重置：stop/start、keepRecording 与 updateConfig 开关切换必须清空所有声道的保持窗口', () => {
+    const monitor = new SilenceAutoStopMonitor(
+      { silenceThresholdMs: 300_000, voiceRmsThreshold: 0.02, minVoiceHoldMs: 250 },
+      { onStateChange: vi.fn(), onCountdownExpired: vi.fn() }
+    );
+
+    // 1. keepRecording 清空 system 声道残余保持起点
+    monitor.start(0);
+    monitor.reportAudioRms(0.2, 1_000, 'system');
+    monitor.keepRecording(1_100);
+    monitor.tick(10_000);
+    // 若未清空 system 保持起点，10_100 - 1_000 >= 250 会把单帧毛刺误判为连续人声重置静默
+    monitor.reportAudioRms(0.2, 10_100, 'system');
+    expect(monitor.getSnapshot().silenceElapsedMs).toBe(9_000);
+
+    // 2. stop -> start 清空残余保持起点
+    monitor.reportAudioRms(0.2, 10_200, 'system');
+    monitor.stop();
+    monitor.start(20_000);
+    monitor.tick(25_000);
+    monitor.reportAudioRms(0.2, 25_100, 'system');
+    expect(monitor.getSnapshot().silenceElapsedMs).toBe(5_100);
+
+    // 3. updateConfig 关闭再开启清空残余保持起点
+    monitor.reportAudioRms(0.2, 25_200, 'mic');
+    monitor.updateConfig({ enabled: false }, 25_300);
+    monitor.updateConfig({ enabled: true }, 30_000);
+    monitor.tick(35_000);
+    monitor.reportAudioRms(0.2, 35_100, 'mic');
+    expect(monitor.getSnapshot().silenceElapsedMs).toBe(5_100);
+  });
 });
