@@ -14,6 +14,11 @@ export const FloatingPill: React.FC = () => {
     quickStartDetectedMeeting,
     dismissDetectedMeetingApp,
     startMeeting,
+    autoStopState,
+    isDrainingAsr,
+    isGeneratingSummary,
+    keepRecordingFromAutoStop,
+    confirmAutoStopNow,
   } = useMeetingStore();
 
   const handleExpand = () => {
@@ -178,7 +183,127 @@ export const FloatingPill: React.FC = () => {
     );
   }
 
-  // 3. 会议录音或暂停中：会中实时监控态
+  // 3. 排空与生成纪要收尾态（覆盖手动结束或静音自动结束）
+  if (isDrainingAsr || isGeneratingSummary || autoStopState.phase === 'stopping') {
+    return (
+      <div
+        data-testid="floating-pill-section-container"
+        data-tauri-drag-region
+        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+        onMouseDown={handleMouseDown}
+        className="h-[42px] px-2.5 bg-canvas-backdrop backdrop-blur-md border border-status-warning-border rounded-full shadow-lg flex items-center justify-between gap-2 text-xs select-none w-full max-w-[360px] cursor-move"
+      >
+        <div className="flex items-center gap-1.5 min-w-0 pointer-events-none">
+          <span
+            data-testid="floating-pill-section-badge-drag-handle"
+            className="text-text-tertiary font-mono text-xs select-none pr-0.5"
+            title="按住拖拽悬浮窗"
+          >
+            ⠿
+          </span>
+          <span className="w-2 h-2 rounded-full bg-brand-blue animate-pulse shrink-0" />
+          <span className="truncate text-[11px] font-medium text-text-primary">
+            正在排空转写并生成纪要...
+          </span>
+        </div>
+        <button
+          type="button"
+          data-no-drag
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          data-testid="floating-pill-section-btn-expand-workbench"
+          onClick={handleExpand}
+          className="px-2 py-1 bg-brand-blue-subtle text-brand-blue hover:bg-brand-blue hover:text-white rounded transition-colors text-[11px] font-medium flex-shrink-0 whitespace-nowrap"
+          title="展开至主工作台"
+        >
+          展开
+        </button>
+      </div>
+    );
+  }
+
+  // 4. 静音自动停止 60s 倒计时态（优先于常规录音态展示）
+  if (
+    status === 'RECORDING' &&
+    autoStopState.phase === 'countdown' &&
+    autoStopState.countdownRemainingSeconds !== null
+  ) {
+    return (
+      <div
+        data-testid="floating-pill-section-container"
+        data-tauri-drag-region
+        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+        onMouseDown={handleMouseDown}
+        className="h-[42px] px-2.5 bg-canvas-backdrop backdrop-blur-md border border-status-warning-border rounded-full shadow-lg flex items-center justify-between gap-1.5 text-xs select-none w-full max-w-[360px] cursor-move"
+      >
+        <div className="flex items-center gap-1.5 min-w-0 pointer-events-none">
+          <span
+            data-testid="floating-pill-section-badge-drag-handle"
+            className="text-text-tertiary font-mono text-xs select-none"
+            title="按住拖拽悬浮窗"
+          >
+            ⠿
+          </span>
+          <span className="w-2 h-2 rounded-full bg-status-warning animate-pulse shrink-0" />
+          <span
+            data-testid="floating-pill-auto-stop-text-remaining"
+            className="tabular-nums text-[11px] font-medium text-status-warning whitespace-nowrap"
+          >
+            静音 · {autoStopState.countdownRemainingSeconds}s后结束
+          </span>
+        </div>
+        <div
+          data-no-drag
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          className="flex items-center gap-1 flex-shrink-0"
+        >
+          <button
+            type="button"
+            data-no-drag
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            data-testid="floating-pill-auto-stop-btn-keep-recording"
+            onClick={keepRecordingFromAutoStop}
+            className="px-2 py-0.5 bg-brand-blue text-white hover:bg-brand-blue-hover rounded-full transition-colors text-[11px] font-medium whitespace-nowrap"
+          >
+            继续录音
+          </button>
+          <button
+            type="button"
+            data-no-drag
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            data-testid="floating-pill-auto-stop-btn-stop-now"
+            onClick={() => void confirmAutoStopNow()}
+            className="px-2 py-0.5 bg-status-danger-bg text-status-danger border border-status-danger/30 hover:opacity-90 rounded-full transition-colors text-[11px] font-medium whitespace-nowrap"
+          >
+            立即结束
+          </button>
+          <button
+            type="button"
+            data-no-drag
+            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            data-testid="floating-pill-section-btn-expand-workbench"
+            onClick={handleExpand}
+            className="px-1.5 py-0.5 bg-brand-blue-subtle text-brand-blue hover:bg-brand-blue hover:text-white rounded transition-colors text-[11px] font-medium whitespace-nowrap"
+            title="展开至主工作台"
+          >
+            展开
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 5. 会议录音、暂停或已结束态
+  const recordDotClass =
+    status === 'RECORDING'
+      ? 'bg-status-danger animate-pulse'
+      : status === 'ENDED'
+        ? 'bg-status-success'
+        : 'bg-text-tertiary';
+  const recordDotTitle =
+    status === 'RECORDING' ? '正在录音' : status === 'ENDED' ? '已结束' : '已暂停';
+  const fallbackSnippetTitle = status === 'ENDED' ? '会议已结束' : '听序正在记录中...';
+  const fallbackSnippetText = status === 'ENDED' ? '会议已结束' : '听序正在捕捉发言...';
+
   return (
     <div
       data-testid="floating-pill-section-container"
@@ -198,12 +323,8 @@ export const FloatingPill: React.FC = () => {
         </span>
         <span
           data-testid="floating-pill-section-badge-record-dot"
-          className={`w-2.5 h-2.5 rounded-full ${
-            status === 'RECORDING'
-              ? 'bg-status-danger animate-pulse'
-              : 'bg-text-tertiary'
-          }`}
-          title={status === 'RECORDING' ? '正在录音' : '已暂停'}
+          className={`w-2.5 h-2.5 rounded-full ${recordDotClass}`}
+          title={recordDotTitle}
         />
         <span
           data-testid="floating-pill-section-text-timer"
@@ -217,9 +338,9 @@ export const FloatingPill: React.FC = () => {
       <div
         data-testid="floating-pill-section-text-snippet"
         className="flex-1 truncate text-text-secondary text-[11px] px-1 pointer-events-none"
-        title={latestInsight ? latestInsight.title : '听序正在记录中...'}
+        title={latestInsight ? latestInsight.title : fallbackSnippetTitle}
       >
-        {latestInsight ? `💡 ${latestInsight.title}` : '听序正在捕捉发言...'}
+        {latestInsight ? `💡 ${latestInsight.title}` : fallbackSnippetText}
       </div>
 
       {/* 展开为主窗口 */}

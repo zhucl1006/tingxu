@@ -3,6 +3,7 @@
  */
 
 export type CaptureMode = 'speaker_meeting' | 'mic_only';
+export type AudioRmsChannel = 'mic' | 'system';
 
 export interface RealAudioCaptureOptions {
   sampleRate?: number;
@@ -16,7 +17,7 @@ export interface RealAudioCaptureOptions {
   highpassFilter?: boolean;
   onAudioChunk?: (pcmChunk: ArrayBuffer) => void;
   onTrackAudioChunk?: (pcmChunk: ArrayBuffer, source: 'mic' | 'system') => void;
-  onRmsLevel?: (rms: number) => void;
+  onRmsLevel?: (rms: number, channel: AudioRmsChannel) => void;
   onDeviceEnded?: () => void;
   onDeviceChange?: () => void;
   onSystemAudioStateChange?: (active: boolean) => void;
@@ -211,7 +212,7 @@ export class RealAudioCapture {
     auxDeviceId: string;
     captureMode: CaptureMode;
     onAudioChunk: (pcmChunk: ArrayBuffer) => void;
-    onRmsLevel: (rms: number) => void;
+    onRmsLevel: (rms: number, channel: AudioRmsChannel) => void;
     onDeviceEnded: () => void;
     onDeviceChange: () => void;
     onSystemAudioStateChange: (active: boolean) => void;
@@ -271,7 +272,7 @@ export class RealAudioCapture {
 
     // 计算真实电平并回调通知
     const rms = calculateRms(resampledData);
-    this.options.onRmsLevel(rms);
+    this.options.onRmsLevel(rms, 'mic');
 
     // 转换为 16-bit 线性 PCM 并通过双轨时钟对齐混音器派发（防止时钟错位与数据率翻倍）
     const pcmBuffer = floatTo16BitPCM(resampledData);
@@ -565,9 +566,7 @@ export class RealAudioCapture {
               sumSq += norm * norm;
             }
             const rms = Math.min(1, Math.sqrt(sumSq / Math.max(1, int16View.length)) * 3);
-            if (rms > 0.01) {
-              this.options.onRmsLevel(rms);
-            }
+            this.options.onRmsLevel(rms, 'system');
 
             // 独立派发系统内录纯声道给支持物理双轨的 ASR 引擎
             this.options.onTrackAudioChunk?.(pcmBuffer, 'system');
@@ -844,7 +843,7 @@ export class RealAudioCapture {
 
     await this.stopSystemAudioCapture();
 
-    this.options.onRmsLevel(0);
+    this.options.onRmsLevel(0, 'mic');
   }
 
   public isCapturing(): boolean {

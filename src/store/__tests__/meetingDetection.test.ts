@@ -8,7 +8,7 @@ describe('useMeetingStore - 会议感知与桌面悬浮挂件策略 (Plan 017 TD
     useMeetingStore.getState().resetMeeting();
     useMeetingStore.setState({
       detectedMeetingApp: null,
-      meetingDetectionSettings: { enabled: true, floatingWidget: true },
+      meetingDetectionSettings: { enabled: true, floatingWidget: true, autoStopOnSilence: true, autoStopSilenceMinutes: 5 },
       dismissedMeetingAppUntil: {},
     });
   });
@@ -39,7 +39,7 @@ describe('useMeetingStore - 会议感知与桌面悬浮挂件策略 (Plan 017 TD
 
   it('若禁用检测设置 (enabled: false)，调用 setDetectedMeetingApp 应保持为 null', () => {
     useMeetingStore.setState({
-      meetingDetectionSettings: { enabled: false, floatingWidget: true },
+      meetingDetectionSettings: { enabled: false, floatingWidget: true, autoStopOnSilence: true, autoStopSilenceMinutes: 5 },
     });
     useMeetingStore.getState().setDetectedMeetingApp(mockTeams);
     expect(useMeetingStore.getState().detectedMeetingApp).toBeNull();
