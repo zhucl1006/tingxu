@@ -108,7 +108,7 @@ describe('SettingsView - 本地声纹档案与隐私管理面板 (TDD T09)', () 
 
   it('展示会议感知与桌面悬浮挂件区块，并支持切换开关状态', () => {
     useMeetingStore.setState({
-      meetingDetectionSettings: { enabled: true, floatingWidget: true },
+      meetingDetectionSettings: { enabled: true, floatingWidget: true, autoStopOnSilence: true, autoStopSilenceMinutes: 5 },
     });
 
     render(<SettingsView />);

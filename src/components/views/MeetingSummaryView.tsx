@@ -15,6 +15,7 @@ import {
 import { ALL_MEETING_TEMPLATES, getMeetingTemplateById } from '../../engine/templateRegistry';
 import { formatTemplateMarkdown } from '../../utils/templateMarkdownFormatter';
 import { MeetingTemplateSectionRenderer } from './MeetingTemplateSectionRenderer';
+import { AutoStopArchivedBanner } from '../AutoStopArchivedBanner';
 import type { MeetingTemplateId } from '../../types/template';
 
 export const MeetingSummaryView: React.FC = () => {
@@ -1036,6 +1037,8 @@ export const MeetingSummaryView: React.FC = () => {
           </div>
         </div>
       </header>
+
+      <AutoStopArchivedBanner />
 
       {/* 参会人快速编辑悬浮框 */}
       {editingSpeaker && (

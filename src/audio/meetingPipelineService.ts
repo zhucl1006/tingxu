@@ -19,8 +19,13 @@ import { SentenceAudioBuffer } from './sentenceAudioBuffer';
 import { LocalSpeakerEmbeddingEngine } from './speakerEmbeddingEngine';
 import { OnlineSpeakerClusterer } from '../engine/speakerClusterer';
 import { SlidingWindowAccumulator, WindowPayload } from '../engine/slidingWindow';
-import { useMeetingStore } from '../store/useMeetingStore';
-import { TranscriptSegment } from '../types/meeting';
+import { useMeetingStore, subscribeAutoStopReset } from '../store/useMeetingStore';
+import {
+  AutoStopPhase,
+  DEFAULT_DETECTION_SETTINGS,
+  TranscriptSegment,
+} from '../types/meeting';
+import { SilenceAutoStopMonitor } from './silenceAutoStopMonitor';
 import { formatSeconds } from '../utils/formatTime';
 import {
   resolveEffectiveAsrApiKey,
@@ -77,6 +82,39 @@ export class MeetingPipelineService {
   private slidingWindow: SlidingWindowAccumulator = new SlidingWindowAccumulator();
 
   private windowIntervalTimer: any = null;
+  private silenceTickTimer: ReturnType<typeof setInterval> | null = null;
+  private unsubscribeAutoStopReset: (() => void) | null = null;
+  private activeSilenceMeetingId: string | null = null;
+  private lastMonitorEnabled: boolean = DEFAULT_DETECTION_SETTINGS.autoStopOnSilence;
+  private lastMonitorThresholdMs: number =
+    DEFAULT_DETECTION_SETTINGS.autoStopSilenceMinutes * 60_000;
+  private lastPublishedAutoStopPhase: AutoStopPhase = 'idle';
+  private lastPublishedCountdownSec: number | null = null;
+  private lastPublishedTriggerReason: 'silence_timeout' | null = null;
+  private silenceMonitor: SilenceAutoStopMonitor = new SilenceAutoStopMonitor(
+    {
+      enabled: DEFAULT_DETECTION_SETTINGS.autoStopOnSilence,
+      silenceThresholdMs: DEFAULT_DETECTION_SETTINGS.autoStopSilenceMinutes * 60_000,
+    },
+    {
+      onStateChange: (snapshot) => {
+        if (
+          snapshot.phase === this.lastPublishedAutoStopPhase &&
+          snapshot.countdownRemainingSeconds === this.lastPublishedCountdownSec &&
+          snapshot.triggerReason === this.lastPublishedTriggerReason
+        ) {
+          return;
+        }
+        this.lastPublishedAutoStopPhase = snapshot.phase;
+        this.lastPublishedCountdownSec = snapshot.countdownRemainingSeconds;
+        this.lastPublishedTriggerReason = snapshot.triggerReason;
+        useMeetingStore.getState().setAutoStopSnapshot(snapshot);
+      },
+      onCountdownExpired: () => {
+        void useMeetingStore.getState().triggerAutoStopEndMeeting();
+      },
+    }
+  );
   private startPromise: Promise<void> = Promise.resolve();
   private stopPromise: Promise<void> | null = null;
   private drainPromise: Promise<'complete' | 'timeout' | 'error'> | null = null;
@@ -95,6 +133,10 @@ export class MeetingPipelineService {
     this.unsubscribeStore = useMeetingStore.subscribe((state) => {
       this.handleStoreState(state);
     });
+
+    this.unsubscribeAutoStopReset = subscribeAutoStopReset(() => {
+      this.resetSilenceAutoStop();
+    });
   }
 
   private handleStoreState(state: ReturnType<typeof useMeetingStore.getState>): void {
@@ -106,6 +148,82 @@ export class MeetingPipelineService {
       }
     } else if (!shouldRun && this.isRunning && !state.isDrainingAsr) {
       void this.stop();
+    }
+
+    const shouldMonitorSilence =
+      state.status === 'RECORDING' && !state.isDrainingAsr && !state.isGeneratingSummary;
+    if (shouldMonitorSilence) {
+      this.ensureSilenceMonitorActive(state);
+    } else {
+      this.stopSilenceMonitor();
+    }
+  }
+
+  private ensureSilenceMonitorActive(state: ReturnType<typeof useMeetingStore.getState>): void {
+    const enabled =
+      state.meetingDetectionSettings?.autoStopOnSilence ??
+      DEFAULT_DETECTION_SETTINGS.autoStopOnSilence;
+    const minutes =
+      state.meetingDetectionSettings?.autoStopSilenceMinutes ??
+      DEFAULT_DETECTION_SETTINGS.autoStopSilenceMinutes;
+    const thresholdMs = minutes * 60_000;
+    const targetMeetingId = state.meetingId || 'mtg_current';
+
+    if (!this.silenceTickTimer || this.activeSilenceMeetingId !== targetMeetingId) {
+      if (this.silenceTickTimer) {
+        clearInterval(this.silenceTickTimer);
+        this.silenceTickTimer = null;
+      }
+      this.activeSilenceMeetingId = targetMeetingId;
+      this.lastMonitorEnabled = enabled;
+      this.lastMonitorThresholdMs = thresholdMs;
+
+      const now = this.nowMs();
+      this.silenceMonitor.updateConfig({ enabled, silenceThresholdMs: thresholdMs }, now);
+      this.silenceMonitor.start(now);
+
+      this.silenceTickTimer = setInterval(() => {
+        const cur = useMeetingStore.getState();
+        if (cur.status === 'RECORDING' && !cur.isDrainingAsr && !cur.isGeneratingSummary) {
+          this.silenceMonitor.tick(this.nowMs());
+        }
+      }, 1000);
+      return;
+    }
+
+    if (enabled !== this.lastMonitorEnabled || thresholdMs !== this.lastMonitorThresholdMs) {
+      this.lastMonitorEnabled = enabled;
+      this.lastMonitorThresholdMs = thresholdMs;
+      this.silenceMonitor.updateConfig(
+        { enabled, silenceThresholdMs: thresholdMs },
+        this.nowMs()
+      );
+    }
+  }
+
+  private nowMs(): number {
+    return Date.now();
+  }
+
+  private stopSilenceMonitor(): void {
+    if (this.silenceTickTimer) {
+      clearInterval(this.silenceTickTimer);
+      this.silenceTickTimer = null;
+    }
+    this.activeSilenceMeetingId = null;
+    this.silenceMonitor.stop();
+  }
+
+  public resetSilenceAutoStop(): void {
+    this.silenceMonitor.keepRecording(this.nowMs());
+  }
+
+  public syncAutoStopConfig(): void {
+    const state = useMeetingStore.getState();
+    if (state.status === 'RECORDING' && !state.isDrainingAsr && !state.isGeneratingSummary) {
+      this.ensureSilenceMonitorActive(state);
+    } else {
+      this.stopSilenceMonitor();
     }
   }
 
@@ -155,6 +273,7 @@ export class MeetingPipelineService {
         const event = eventState.accept(rawEvent);
         if (!event) return;
 
+        this.silenceMonitor.reportTranscriptText(event.text, this.nowMs());
         store.setAsrStatus('connected');
 
         if (event.type === 'INTERIM') {
@@ -411,6 +530,9 @@ export class MeetingPipelineService {
       highpassFilter: true,
       onRmsLevel: (rms) => {
         useMeetingStore.getState().setRmsLevel(rms);
+        if (isCurrent() && acceptingAudio) {
+          this.silenceMonitor.reportAudioRms(rms, this.nowMs());
+        }
       },
       onTrackAudioChunk: useDualTrackHttpAsr
         ? (trackChunk, source) => {
@@ -838,6 +960,7 @@ export class MeetingPipelineService {
   public async stop(): Promise<void> {
     this.isRunning = false;
     this.activeMeetingId = null;
+    this.stopSilenceMonitor();
 
     if (this.windowIntervalTimer) {
       clearInterval(this.windowIntervalTimer);
@@ -875,6 +998,10 @@ export class MeetingPipelineService {
     if (this.unsubscribeStore) {
       this.unsubscribeStore();
       this.unsubscribeStore = null;
+    }
+    if (this.unsubscribeAutoStopReset) {
+      this.unsubscribeAutoStopReset();
+      this.unsubscribeAutoStopReset = null;
     }
     await this.stop();
   }

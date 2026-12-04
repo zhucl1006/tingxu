@@ -23,6 +23,13 @@ import {
   DetectedMeetingApp,
   MeetingDetectionSettings,
   DEFAULT_DETECTION_SETTINGS,
+  AutoStopSilenceMinutes,
+  AUTO_STOP_SILENCE_OPTIONS,
+  AUTO_STOP_COUNTDOWN_SECONDS,
+  AutoStopPhase,
+  AutoStopState,
+  INITIAL_AUTO_STOP_STATE,
+  SilenceMonitorSnapshot,
   SummaryDecisionItem,
   SummaryActionItem,
   SummaryRevisionProposal,
@@ -43,6 +50,30 @@ import { getByokLlmClient, formatReferenceDocsContext } from '../api/byokLlmClie
 import { calculateDeepSeekTokenCostYuan } from '../api/deepseekSuiteClient';
 
 import { finishLocalRecording, clearLocalMedia, deleteLocalMedia, getRecordingStorageUsage, pruneLocalRecordings } from '../audio/localRecording';
+
+export type { AutoStopPhase, AutoStopState };
+export { INITIAL_AUTO_STOP_STATE };
+
+const AUTO_STOP_ARCHIVED_NOTICE = '检测到会议持续静默，已自动停止录音并完成归档';
+
+const autoStopResetListeners = new Set<() => void>();
+
+export function subscribeAutoStopReset(listener: () => void): () => void {
+  autoStopResetListeners.add(listener);
+  return () => {
+    autoStopResetListeners.delete(listener);
+  };
+}
+
+function normalizeAutoStopSilenceMinutes(
+  value: unknown,
+  fallback: AutoStopSilenceMinutes = DEFAULT_DETECTION_SETTINGS.autoStopSilenceMinutes
+): AutoStopSilenceMinutes {
+  if (typeof value === 'number' && (AUTO_STOP_SILENCE_OPTIONS as readonly number[]).includes(value)) {
+    return value as AutoStopSilenceMinutes;
+  }
+  return fallback;
+}
 
 const patchApplier = new InsightPatchApplier();
 
@@ -147,7 +178,7 @@ function saveStoredStorageSettings(settings: StorageSettings) {
 }
 
 // 第三方会议软件启动检测与常驻悬浮挂件配置持久化
-function loadStoredDetectionSettings(): MeetingDetectionSettings {
+export function loadStoredDetectionSettings(): MeetingDetectionSettings {
   if (typeof window === 'undefined') return { ...DEFAULT_DETECTION_SETTINGS };
   try {
     const raw = localStorage.getItem('tingxu_meeting_detection_settings');
@@ -157,6 +188,11 @@ function loadStoredDetectionSettings(): MeetingDetectionSettings {
         return {
           enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_DETECTION_SETTINGS.enabled,
           floatingWidget: typeof parsed.floatingWidget === 'boolean' ? parsed.floatingWidget : DEFAULT_DETECTION_SETTINGS.floatingWidget,
+          autoStopOnSilence:
+            typeof parsed.autoStopOnSilence === 'boolean'
+              ? parsed.autoStopOnSilence
+              : DEFAULT_DETECTION_SETTINGS.autoStopOnSilence,
+          autoStopSilenceMinutes: normalizeAutoStopSilenceMinutes(parsed.autoStopSilenceMinutes),
         };
       }
     }
@@ -251,6 +287,7 @@ const initialMeetingState = {
   detectedMeetingApp: null as DetectedMeetingApp | null,
   meetingDetectionSettings: loadStoredDetectionSettings(),
   dismissedMeetingAppUntil: {} as Record<string, number>,
+  autoStopState: { ...INITIAL_AUTO_STOP_STATE } as AutoStopState,
 };
 
 export const useMeetingStore = create<MeetingState>((set, get) => ({
@@ -983,13 +1020,24 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       speakerNames: {},
       highlightedTranscriptId: null,
       currentRoute: 'record',
+      autoStopState: { ...INITIAL_AUTO_STOP_STATE },
     });
   },
 
   pauseMeeting: async () => {
-    const { status, meetingId, asrSessionDrain, isDrainingAsr } = get();
+    const { status, meetingId, asrSessionDrain, isDrainingAsr, autoStopState } = get();
     if (status !== 'RECORDING' || isDrainingAsr) return;
-    set({ status: 'PAUSED', isDrainingAsr: Boolean(asrSessionDrain) });
+    set({
+      status: 'PAUSED',
+      isDrainingAsr: Boolean(asrSessionDrain),
+      autoStopState: {
+        ...autoStopState,
+        phase: 'idle',
+        silenceElapsedMs: 0,
+        countdownRemainingSeconds: null,
+        triggerReason: null,
+      },
+    });
     if (!asrSessionDrain) return;
     let outcome: 'complete' | 'timeout' | 'error' = 'error';
     try { outcome = await asrSessionDrain(); } catch { /* 失败不升级草稿 */ }
@@ -1115,7 +1163,18 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
     // 在排空之后取快照，尾句不会被旧数组漏掉；等待期间计时已经冻结。
     const { meetingId, title, elapsedSeconds, insights, transcripts, historyMeetings, gatewayUrl } = get();
     if (!meetingId || (elapsedSeconds < 3 && transcripts.length === 0 && !localAudio.recording)) {
-      set({ status: 'ENDED', currentRoute: 'home', isGeneratingSummary: false });
+      set((state) => ({
+        status: 'ENDED',
+        currentRoute: 'home',
+        isGeneratingSummary: false,
+        autoStopState: {
+          ...state.autoStopState,
+          phase: 'idle',
+          silenceElapsedMs: 0,
+          countdownRemainingSeconds: null,
+          triggerReason: null,
+        },
+      }));
       return;
     }
 
@@ -1315,7 +1374,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
     const updatedHistory = [newHistory, ...cleanOldHistory];
     saveStoredHistoryMeetings(updatedHistory);
 
-    set({
+    set((state) => ({
       status: 'ENDED',
       title: finalTitle,
       insights: finalInsights,
@@ -1323,7 +1382,14 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       activeSummaryMeeting: newHistory, // 自动激活总结详情查看
       isGeneratingSummary: false,
       currentRoute: 'summary',
-    });
+      autoStopState: {
+        ...state.autoStopState,
+        phase: 'idle',
+        silenceElapsedMs: 0,
+        countdownRemainingSeconds: null,
+        triggerReason: null,
+      },
+    }));
 
     void get().refreshStorageUsage();
     void get().runAutoCleanupIfNeeded();
@@ -1554,6 +1620,7 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
       isSystemAudioActive: false,
       systemAudioStatus: 'idle',
       systemAudioError: '',
+      autoStopState: { ...INITIAL_AUTO_STOP_STATE },
     });
   },
 
@@ -1786,12 +1853,36 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
   },
 
   updateMeetingDetectionSettings: async (settings: Partial<MeetingDetectionSettings>) => {
-    const next = { ...get().meetingDetectionSettings, ...settings };
+    const current = get().meetingDetectionSettings;
+    const next: MeetingDetectionSettings = {
+      enabled: typeof settings.enabled === 'boolean' ? settings.enabled : current.enabled,
+      floatingWidget:
+        typeof settings.floatingWidget === 'boolean'
+          ? settings.floatingWidget
+          : current.floatingWidget,
+      autoStopOnSilence:
+        typeof settings.autoStopOnSilence === 'boolean'
+          ? settings.autoStopOnSilence
+          : current.autoStopOnSilence,
+      autoStopSilenceMinutes:
+        settings.autoStopSilenceMinutes !== undefined
+          ? normalizeAutoStopSilenceMinutes(settings.autoStopSilenceMinutes)
+          : current.autoStopSilenceMinutes,
+    };
     saveStoredDetectionSettings(next);
-    set({
+    set((state) => ({
       meetingDetectionSettings: next,
-      detectedMeetingApp: next.enabled ? get().detectedMeetingApp : null,
-    });
+      detectedMeetingApp: next.enabled ? state.detectedMeetingApp : null,
+      autoStopState: !next.autoStopOnSilence
+        ? {
+            ...state.autoStopState,
+            phase: 'idle',
+            silenceElapsedMs: 0,
+            countdownRemainingSeconds: null,
+            triggerReason: null,
+          }
+        : state.autoStopState,
+    }));
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
@@ -1800,6 +1891,124 @@ export const useMeetingStore = create<MeetingState>((set, get) => ({
         console.warn('[MeetingStore] 调用 set_floating_pill_visible 失败:', e);
       }
     }
+  },
+
+  setAutoStopSnapshot: (snapshot: SilenceMonitorSnapshot) => {
+    const { status, isDrainingAsr, isGeneratingSummary, autoStopState } = get();
+    if (status !== 'RECORDING' || isDrainingAsr || isGeneratingSummary) {
+      if (snapshot.phase === 'idle') {
+        set({
+          autoStopState: {
+            ...autoStopState,
+            phase: 'idle',
+            silenceElapsedMs: 0,
+            countdownRemainingSeconds: null,
+            triggerReason: null,
+          },
+        });
+      }
+      return;
+    }
+
+    set({
+      autoStopState: {
+        ...autoStopState,
+        phase: snapshot.phase,
+        silenceElapsedMs: snapshot.silenceElapsedMs,
+        countdownRemainingSeconds: snapshot.countdownRemainingSeconds,
+        countdownTotalSeconds: AUTO_STOP_COUNTDOWN_SECONDS,
+        triggerReason: snapshot.triggerReason,
+      },
+    });
+  },
+
+  keepRecordingFromAutoStop: () => {
+    const { status, meetingDetectionSettings, autoStopState } = get();
+    if (status !== 'RECORDING') return;
+    const enabled = meetingDetectionSettings.autoStopOnSilence;
+    set({
+      autoStopState: {
+        ...autoStopState,
+        phase: enabled ? 'monitoring' : 'idle',
+        silenceElapsedMs: 0,
+        countdownRemainingSeconds: null,
+        triggerReason: null,
+      },
+    });
+    for (const listener of autoStopResetListeners) {
+      try {
+        listener();
+      } catch {}
+    }
+  },
+
+  confirmAutoStopNow: async () => {
+    const state = get();
+    if (
+      state.status === 'IDLE' ||
+      state.status === 'ENDED' ||
+      state.isGeneratingSummary ||
+      state.isDrainingAsr
+    ) {
+      return;
+    }
+    set({
+      autoStopState: {
+        ...state.autoStopState,
+        phase: 'stopping',
+        countdownRemainingSeconds: null,
+        triggerReason: null,
+      },
+    });
+    await get().endMeeting();
+  },
+
+  triggerAutoStopEndMeeting: async () => {
+    const state = get();
+    if (
+      state.status !== 'RECORDING' ||
+      state.isGeneratingSummary ||
+      state.isDrainingAsr ||
+      (state.autoStopState.phase !== 'countdown' && state.autoStopState.phase !== 'stopping')
+    ) {
+      return;
+    }
+    const targetMeetingId = state.meetingId;
+    set({
+      autoStopState: {
+        ...state.autoStopState,
+        phase: 'stopping',
+        countdownRemainingSeconds: null,
+      },
+    });
+    await get().endMeeting();
+    const after = get();
+    const archived = Boolean(
+      targetMeetingId && after.historyMeetings.some((m) => m.id === targetMeetingId)
+    );
+    if (after.meetingId === targetMeetingId && after.status === 'ENDED') {
+      set({
+        autoStopState: {
+          ...after.autoStopState,
+          phase: 'idle',
+          silenceElapsedMs: 0,
+          countdownRemainingSeconds: null,
+          triggerReason: null,
+          lastAutoStoppedNotice: archived
+            ? AUTO_STOP_ARCHIVED_NOTICE
+            : after.autoStopState.lastAutoStoppedNotice,
+        },
+      });
+    }
+  },
+
+  dismissAutoStoppedNotice: () => {
+    set((state) => ({
+      autoStopState: {
+        ...state.autoStopState,
+        lastAutoStoppedNotice: null,
+      },
+    }));
   },
 
   // 会后 Copilot 问答与纪要就地修订 (018)

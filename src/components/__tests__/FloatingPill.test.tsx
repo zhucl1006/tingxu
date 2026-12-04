@@ -19,7 +19,7 @@ describe('FloatingPill - 微型置顶悬浮药丸组件 (TDD & Plan 017)', () =>
     useMeetingStore.getState().resetMeeting();
     useMeetingStore.setState({
       detectedMeetingApp: null,
-      meetingDetectionSettings: { enabled: true, floatingWidget: true },
+      meetingDetectionSettings: { enabled: true, floatingWidget: true, autoStopOnSilence: true, autoStopSilenceMinutes: 5 },
       dismissedMeetingAppUntil: {},
     });
   });
@@ -143,5 +143,76 @@ describe('FloatingPill - 微型置顶悬浮药丸组件 (TDD & Plan 017)', () =>
     } finally {
       delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     }
+  });
+
+  it('AC-02：倒计时态渲染 42px 胶囊、剩余秒数、继续录音与立即结束按钮，并保留展开入口', () => {
+    useMeetingStore.getState().startMeeting('悬浮窗倒计时测试');
+    useMeetingStore.getState().setAutoStopSnapshot({
+      phase: 'countdown',
+      silenceElapsedMs: 300_000,
+      countdownRemainingSeconds: 42,
+      triggerReason: 'silence_timeout',
+    });
+
+    render(<FloatingPill />);
+
+    const container = screen.getByTestId('floating-pill-section-container');
+    expect(container.className).toContain('h-[42px]');
+
+    const remaining = screen.getByTestId('floating-pill-auto-stop-text-remaining');
+    expect(remaining).toHaveTextContent('42s');
+    expect(remaining.className).toContain('tabular-nums');
+
+    const keepBtn = screen.getByTestId('floating-pill-auto-stop-btn-keep-recording');
+    const stopBtn = screen.getByTestId('floating-pill-auto-stop-btn-stop-now');
+    const expandBtn = screen.getByTestId('floating-pill-section-btn-expand-workbench');
+
+    expect(keepBtn).toBeInTheDocument();
+    expect(stopBtn).toBeInTheDocument();
+    expect(expandBtn).toBeInTheDocument();
+
+    fireEvent.click(keepBtn);
+    expect(useMeetingStore.getState().autoStopState.phase).toBe('monitoring');
+    expect(useMeetingStore.getState().autoStopState.countdownRemainingSeconds).toBeNull();
+  });
+
+  it('AC-02：悬浮胶囊点击「立即结束」或处于排空收尾态时切换为排空提示并隐藏继续/结束按钮', async () => {
+    const drainMock = vi.fn().mockImplementation(
+      () => new Promise<'complete'>((resolve) => setTimeout(() => resolve('complete'), 30))
+    );
+    useMeetingStore.getState().startMeeting('悬浮窗立即结束测试');
+    useMeetingStore.setState({
+      asrSessionDrain: drainMock,
+      elapsedSeconds: 120,
+    });
+    useMeetingStore.getState().addTranscriptSegment({
+      id: 'seg-pill-stop',
+      channel: 'mic',
+      speaker: '我',
+      text: '胶囊端点击立即结束。',
+      timestamp: '02:00',
+    });
+    useMeetingStore.getState().setAutoStopSnapshot({
+      phase: 'countdown',
+      silenceElapsedMs: 300_000,
+      countdownRemainingSeconds: 18,
+      triggerReason: 'silence_timeout',
+    });
+
+    render(<FloatingPill />);
+    fireEvent.click(screen.getByTestId('floating-pill-auto-stop-btn-stop-now'));
+
+    expect(screen.getByTestId('floating-pill-section-container')).toHaveTextContent(
+      '正在排空转写并生成纪要...'
+    );
+    expect(
+      screen.queryByTestId('floating-pill-auto-stop-btn-keep-recording')
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('floating-pill-auto-stop-btn-stop-now')).not.toBeInTheDocument();
+    expect(screen.getByTestId('floating-pill-section-btn-expand-workbench')).toBeInTheDocument();
+
+    await vi.waitFor(() => {
+      expect(useMeetingStore.getState().status).toBe('ENDED');
+    });
   });
 });
