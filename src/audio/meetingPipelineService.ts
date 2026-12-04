@@ -528,10 +528,12 @@ export class MeetingPipelineService {
       noiseSuppression: true,
       autoGainControl: isAecEnabled,
       highpassFilter: true,
-      onRmsLevel: (rms) => {
-        useMeetingStore.getState().setRmsLevel(rms);
+      onRmsLevel: (rms, channel = 'mic') => {
+        if (channel === 'mic' || rms > 0.01) {
+          useMeetingStore.getState().setRmsLevel(rms);
+        }
         if (isCurrent() && acceptingAudio) {
-          this.silenceMonitor.reportAudioRms(rms, this.nowMs());
+          this.silenceMonitor.reportAudioRms(rms, this.nowMs(), channel);
         }
       },
       onTrackAudioChunk: useDualTrackHttpAsr

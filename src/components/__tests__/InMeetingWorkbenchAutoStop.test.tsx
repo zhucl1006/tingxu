@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { InMeetingWorkbench } from '../InMeetingWorkbench';
+import { HomeView } from '../views/HomeView';
 import { MeetingSummaryView } from '../views/MeetingSummaryView';
 import { useMeetingStore } from '../../store/useMeetingStore';
 import { DEFAULT_DETECTION_SETTINGS } from '../../types/meeting';
@@ -120,8 +121,29 @@ describe('InMeetingWorkbench - 静音自动停止倒计时与归档提示条 (AC
       },
     }));
 
-    render(<MeetingSummaryView />);
+    const { unmount: unmountSummary } = render(<MeetingSummaryView />);
     expect(screen.getByTestId('workbench-page-auto-stop-banner-archived')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('workbench-page-auto-stop-btn-dismiss-archived'));
+    expect(useMeetingStore.getState().autoStopState.lastAutoStoppedNotice).toBeNull();
+    unmountSummary();
+  });
+
+  it('P2-1：HomeView 中 AutoStopArchivedBanner 置于外层贴顶位置而非 p-6 内边距容器内，并支持正常关闭', () => {
+    useMeetingStore.setState((s) => ({
+      status: 'IDLE',
+      autoStopState: {
+        ...s.autoStopState,
+        lastAutoStoppedNotice: '检测到会议持续静默，已自动停止录音并完成归档',
+      },
+    }));
+
+    render(<HomeView />);
+    const homeContainer = screen.getByTestId('home-page-container');
+    const banner = screen.getByTestId('workbench-page-auto-stop-banner-archived');
+
+    expect(banner.parentElement).toBe(homeContainer);
+    expect(homeContainer.className).not.toContain('p-6');
+
     fireEvent.click(screen.getByTestId('workbench-page-auto-stop-btn-dismiss-archived'));
     expect(useMeetingStore.getState().autoStopState.lastAutoStoppedNotice).toBeNull();
   });

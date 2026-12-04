@@ -215,4 +215,19 @@ describe('FloatingPill - 微型置顶悬浮药丸组件 (TDD & Plan 017)', () =>
       expect(useMeetingStore.getState().status).toBe('ENDED');
     });
   });
+
+  it('P2-2：当 status === ENDED 时状态圆点与提示文案显式展示「已结束」，不误显示为「已暂停」', () => {
+    useMeetingStore.setState({
+      status: 'ENDED',
+      isDrainingAsr: false,
+      isGeneratingSummary: false,
+      elapsedSeconds: 300,
+    });
+
+    render(<FloatingPill />);
+
+    const dot = screen.getByTestId('floating-pill-section-badge-record-dot');
+    expect(dot).toHaveAttribute('title', '已结束');
+    expect(dot.getAttribute('title')).not.toBe('已暂停');
+  });
 });
