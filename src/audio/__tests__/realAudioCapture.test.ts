@@ -113,13 +113,15 @@ describe('RealAudioCapture 真实麦克风音频采集器测试 (T10)', () => {
 
     let receivedChunkCount = 0;
     let receivedRmsLevel = 0;
+    let receivedRmsChannel: string | undefined;
 
     const capture = new RealAudioCapture({
       onAudioChunk: (chunk) => {
         if (chunk.byteLength > 0) receivedChunkCount++;
       },
-      onRmsLevel: (rms) => {
+      onRmsLevel: (rms, channel) => {
         receivedRmsLevel = rms;
+        receivedRmsChannel = channel;
       },
     });
 
@@ -141,6 +143,7 @@ describe('RealAudioCapture 真实麦克风音频采集器测试 (T10)', () => {
 
     expect(receivedChunkCount).toBe(1);
     expect(receivedRmsLevel).toBeGreaterThan(0);
+    expect(receivedRmsChannel).toBe('mic');
 
     // 停止录制
     await capture.stop();
@@ -460,14 +463,16 @@ describe('RealAudioCapture 真实麦克风音频采集器测试 (T10)', () => {
 
     let receivedChunkLength = 0;
     let receivedRms = 0;
+    let receivedRmsChannel: string | undefined;
     let systemAudioActive = false;
 
     const capture = new RealAudioCapture({
       onAudioChunk: (chunk) => {
         receivedChunkLength = chunk.byteLength;
       },
-      onRmsLevel: (rms) => {
+      onRmsLevel: (rms, channel) => {
         receivedRms = rms;
+        receivedRmsChannel = channel;
       },
       onSystemAudioStateChange: (active) => {
         systemAudioActive = active;
@@ -495,6 +500,7 @@ describe('RealAudioCapture 真实麦克风音频采集器测试 (T10)', () => {
 
     expect(receivedChunkLength).toBe(testPcmInt16.byteLength);
     expect(receivedRms).toBeGreaterThan(0);
+    expect(receivedRmsChannel).toBe('system');
 
     // 停止系统内录
     capture.stopSystemAudioCapture();

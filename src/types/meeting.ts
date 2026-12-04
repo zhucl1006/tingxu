@@ -250,14 +250,56 @@ export interface DetectedMeetingApp {
   processName: string;
 }
 
+export type AutoStopSilenceMinutes = 5 | 10 | 15 | 30;
+
+export const AUTO_STOP_SILENCE_OPTIONS: readonly AutoStopSilenceMinutes[] = [5, 10, 15, 30] as const;
+
+export const AUTO_STOP_COUNTDOWN_SECONDS = 60 as const;
+
 export interface MeetingDetectionSettings {
   enabled: boolean;          // 是否启用第三方会议软件启动检测，默认 true
   floatingWidget: boolean;   // 桌面是否默认常驻快速悬浮图示，默认 true
+  autoStopOnSilence: boolean; // 静音自动停止录音开关，默认 true
+  autoStopSilenceMinutes: AutoStopSilenceMinutes; // 静默超时阈值（分钟），仅 5|10|15|30，默认 5
 }
 
 export const DEFAULT_DETECTION_SETTINGS: MeetingDetectionSettings = {
   enabled: true,
   floatingWidget: true,
+  autoStopOnSilence: true,
+  autoStopSilenceMinutes: 5,
+};
+
+export type AutoStopPhase = 'idle' | 'monitoring' | 'countdown' | 'stopping';
+
+export interface SilenceMonitorSnapshot {
+  phase: AutoStopPhase;
+  silenceElapsedMs: number;
+  countdownRemainingSeconds: number | null;
+  triggerReason: 'silence_timeout' | null;
+}
+
+export interface AutoStopState {
+  phase: AutoStopPhase;
+  /** 当前累计静默毫秒数（仅 RECORDING + monitoring/countdown 递增；IDLE/PAUSED/ENDED/开关关闭为 0） */
+  silenceElapsedMs: number;
+  /** 倒计时剩余秒数（仅 countdown 态为 60..1，其余态为 null） */
+  countdownRemainingSeconds: number | null;
+  /** 倒计时总秒数（固定 60） */
+  countdownTotalSeconds: number;
+  /** 触发原因（便于可观测性与断言） */
+  triggerReason: 'silence_timeout' | null;
+  /** 最近一次由自动停止归档完成后的温和提示文案（可手动关闭，新会议开始时自动清空） */
+  lastAutoStoppedNotice: string | null;
+}
+
+export const INITIAL_AUTO_STOP_STATE: AutoStopState = {
+  phase: 'idle',
+  silenceElapsedMs: 0,
+  countdownRemainingSeconds: null,
+  countdownTotalSeconds: AUTO_STOP_COUNTDOWN_SECONDS,
+  triggerReason: null,
+  lastAutoStoppedNotice: null,
 };
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -483,6 +525,14 @@ export interface MeetingState {
   dismissDetectedMeetingApp: (appId: string) => void;
   quickStartDetectedMeeting: (app: DetectedMeetingApp) => Promise<void>;
   updateMeetingDetectionSettings: (settings: Partial<MeetingDetectionSettings>) => Promise<void>;
+
+  // 静音自动停止录音运行态与控制 (TINGXU-REQ-4)
+  autoStopState: AutoStopState;
+  setAutoStopSnapshot: (snapshot: SilenceMonitorSnapshot) => void;
+  keepRecordingFromAutoStop: () => void;
+  confirmAutoStopNow: () => Promise<void>;
+  triggerAutoStopEndMeeting: () => Promise<void>;
+  dismissAutoStoppedNotice: () => void;
 
   // 声纹识别与说话人分离参数配置
   voiceprintSettings: VoiceprintConfigSettings;

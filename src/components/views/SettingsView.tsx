@@ -3,6 +3,7 @@ import { useMeetingStore } from '../../store/useMeetingStore';
 import { getByokLlmClient } from '../../api/byokLlmClient';
 import { LocalAsrClient } from '../../audio/localAsrClient';
 import { resolveEffectiveDeepSeekKey } from '../../api/deepseekSuiteClient';
+import { AUTO_STOP_SILENCE_OPTIONS } from '../../types/meeting';
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
@@ -1974,6 +1975,71 @@ export const SettingsView: React.FC = () => {
               onChange={(e) => void updateMeetingDetectionSettings({ floatingWidget: e.target.checked })}
               className="mt-1 h-4 w-4 rounded border-border-subtle text-brand-blue focus:ring-brand-blue accent-brand-blue cursor-pointer"
             />
+          </div>
+
+          {/* 开关 3：静音自动停止录音 */}
+          <div
+            data-testid="settings-page-detection-card-auto-stop"
+            className="p-3 rounded-lg bg-subtle border border-border-subtle space-y-3"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-0.5">
+                <label
+                  htmlFor="detection-auto-stop-checkbox"
+                  className="text-xs font-semibold text-text-primary cursor-pointer"
+                >
+                  静音自动停止录音
+                </label>
+                <p className="text-[11px] text-text-tertiary">
+                  {meetingDetectionSettings.autoStopOnSilence
+                    ? '持续静默（无人声且无有效转写）达到设定时长后，将提示 60 秒倒计时并自动停止录音与归档，避免会后忘关持续空录。'
+                    : '开启静音自动停止录音后可调整阈值'}
+                </p>
+              </div>
+              <input
+                id="detection-auto-stop-checkbox"
+                type="checkbox"
+                data-testid="settings-page-detection-checkbox-auto-stop"
+                checked={meetingDetectionSettings.autoStopOnSilence}
+                onChange={(e) =>
+                  void updateMeetingDetectionSettings({ autoStopOnSilence: e.target.checked })
+                }
+                className="mt-1 h-4 w-4 rounded border-border-subtle text-brand-blue focus:ring-brand-blue accent-brand-blue cursor-pointer"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-border-subtle/70">
+              <span className="text-[11px] font-medium text-text-secondary">静默超时时长</span>
+              <div
+                data-testid="settings-page-detection-group-silence-timeout"
+                className={`flex items-center gap-1.5 ${
+                  !meetingDetectionSettings.autoStopOnSilence ? 'opacity-50' : ''
+                }`}
+              >
+                {AUTO_STOP_SILENCE_OPTIONS.map((minutes) => {
+                  const isActive = meetingDetectionSettings.autoStopSilenceMinutes === minutes;
+                  return (
+                    <button
+                      key={minutes}
+                      type="button"
+                      data-testid={`settings-page-detection-btn-timeout-${minutes}`}
+                      disabled={!meetingDetectionSettings.autoStopOnSilence}
+                      aria-pressed={isActive}
+                      onClick={() =>
+                        void updateMeetingDetectionSettings({ autoStopSilenceMinutes: minutes })
+                      }
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap disabled:cursor-not-allowed ${
+                        isActive
+                          ? 'bg-brand-blue text-white border-brand-blue'
+                          : 'bg-canvas text-text-secondary border-border-subtle hover:text-text-primary hover:border-border-strong'
+                      }`}
+                    >
+                      {minutes} 分钟
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       </div>
