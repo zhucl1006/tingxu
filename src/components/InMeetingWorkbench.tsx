@@ -3,6 +3,7 @@ import { useMeetingStore } from '../store/useMeetingStore';
 import { formatSeconds } from '../utils/formatTime';
 import { InsightCard, InsightType, TranscriptSegment } from '../types/meeting';
 import { getMeetingPipelineService, type CaptureMode } from '../audio/meetingPipelineService';
+import { AutoStopArchivedBanner } from './AutoStopArchivedBanner';
 import { getTingxuClient } from '../api/tingxuClient';
 import { getByokLlmClient, formatReferenceDocsContext } from '../api/byokLlmClient';
 import {
@@ -451,6 +452,9 @@ export const InMeetingWorkbench: React.FC = () => {
     isDrainingAsr,
     audioDeviceStop,
     asrDrainWarning,
+    autoStopState,
+    keepRecordingFromAutoStop,
+    confirmAutoStopNow,
     renameSpeaker,
     voiceprintConsentAt,
     registerSpeakerProfile,
@@ -1086,6 +1090,67 @@ export const InMeetingWorkbench: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {status === 'RECORDING' &&
+        autoStopState.phase === 'countdown' &&
+        autoStopState.countdownRemainingSeconds !== null && (
+          <div
+            role="status"
+            data-testid="workbench-page-auto-stop-banner-countdown"
+            className="relative px-4 py-2 min-h-[48px] bg-status-warning-bg border-b border-status-warning-border flex items-center justify-between gap-3 text-xs shrink-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-status-warning animate-pulse shrink-0" />
+              <span className="text-status-warning font-medium">
+                检测到持续静音，将在{' '}
+                <span
+                  data-testid="workbench-page-auto-stop-text-remaining"
+                  className="font-mono font-bold tabular-nums"
+                >
+                  {autoStopState.countdownRemainingSeconds}s
+                </span>{' '}
+                后自动停止录音并归档
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="workbench-page-auto-stop-btn-keep-recording"
+                onClick={keepRecordingFromAutoStop}
+                className="px-3 py-1 rounded-md bg-brand-blue hover:bg-brand-blue-hover text-white font-medium transition-colors whitespace-nowrap"
+              >
+                继续录音
+              </button>
+              <button
+                type="button"
+                data-testid="workbench-page-auto-stop-btn-stop-now"
+                disabled={isGeneratingSummary || isDrainingAsr}
+                onClick={() => void confirmAutoStopNow()}
+                className="px-3 py-1 rounded-md border border-status-danger text-status-danger hover:bg-status-danger-bg font-medium transition-colors disabled:opacity-60 whitespace-nowrap"
+              >
+                立即结束
+              </button>
+            </div>
+            <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-status-warning-border/30 overflow-hidden">
+              <div
+                className="h-full bg-status-warning transition-[width] duration-1000 linear"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(
+                      100,
+                      (autoStopState.countdownRemainingSeconds /
+                        (autoStopState.countdownTotalSeconds || 60)) *
+                        100
+                    )
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+      <AutoStopArchivedBanner />
 
       {asrDrainWarning && <div role="status" data-testid="workbench-page-transcript-panel-text-unfinalized-warning" className="px-4 py-2 text-xs text-status-warning bg-status-warning-bg">{asrDrainWarning}</div>}
       {/* 顶部参会人快速重命名弹窗 */}

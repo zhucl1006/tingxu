@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useMeetingStore } from '../../store/useMeetingStore';
 import { formatSeconds } from '../../utils/formatTime';
+import { AutoStopArchivedBanner } from '../AutoStopArchivedBanner';
 
 export const HomeView: React.FC = () => {
   const {
@@ -32,6 +33,7 @@ export const HomeView: React.FC = () => {
 
   return (
     <div data-testid="home-page-container" className="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
+      <AutoStopArchivedBanner />
       {/* 顶部欢迎区 */}
       <div className="flex items-center justify-between">
         <div>
