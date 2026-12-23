@@ -33,7 +33,8 @@ docs/
 │   ├── PRD.md                         # 产品需求文档（v0.2 完整版，含 FR/BR/NFR/AC）
 │   ├── SAD.md                         # 软件架构设计文档（Tauri 2+Rust+React+Local-First+Gateway）
 │   ├── BILLING-AND-OPS.md             # 计费规则、运营后台与权益管理规范
-│   └── UIUX-DESIGN-SPEC.md            # UI/UX 设计系统与交互规范（Impeccable 标准）
+│   ├── UIUX-DESIGN-SPEC.md            # UI/UX 设计系统与交互规范（Impeccable 标准）
+│   └── req-04-auto-stop-recording-spec.md # REQ-04 录音自动停止与异常状态处理规格
 ├── guides/                            # 开发指南与工程规范
 │   ├── AI-DEVELOPMENT-GUIDE.md        # AI 辅助开发指南（严格 TDD 流程与编码规范）
 │   └── TESTING-GUIDE.md               # 测试规范与验收用例矩阵
@@ -63,6 +64,7 @@ docs/
 | [PRD.md](./specs/PRD.md) | 产品需求与验收规范（FR-001~015、BR-001~014、AC-001~016） | 明确功能范围、业务边界与验收门槛时 |
 | [SAD.md](./specs/SAD.md) | 系统架构设计（Tauri 2 客户端、Rust 采集层、AI Gateway 与服务端） | 开发任何功能前必须通读 |
 | [BILLING-AND-OPS.md](./specs/BILLING-AND-OPS.md) | 会议时长套餐、双配额记账、微信支付、运营审批与审计体系 | 涉及计费、登录鉴权、套餐发放与后台开发时 |
+| [req-04-auto-stop-recording-spec.md](./specs/req-04-auto-stop-recording-spec.md) | REQ-04 录音自动停止、静音超时与异常恢复工程规格 | 涉及录音自动停止、状态机与本地恢复逻辑时 |
 
 ### 2. 开发指南（guides/）
 
